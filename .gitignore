@@ -1,6 +1,35 @@
+# ---------- 凭证 ----------
 **/.env
+**/.env.*
+!**/.env.example
+fifth/
+# ---------- Python / 依赖 ----------
 venv/
+.venv/
+env/
 **/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ---------- 日志与运行时产物 ----------
 *.log
+
+# ---------- 浏览器自动化 ----------
 browser-profile/
 .playwright-mcp/
+storage-state*.json
+storageState*.json
+*.webm
+
+# ---------- Office 打开文档时生成的锁文件 ----------
+~$*
+
+# ---------- 第 5 周起：PR 评审的本地工作区 ----------
+# 检出副本、测试沙箱、临时报告，一律不进版本库
+pr-work/
+.sandbox/
+tmp/
