@@ -1,12 +1,13 @@
 import sys
 from pathlib import Path
 sys.path.append(str(Path(__file__).parent.parent.parent))
+from datetime import datetime
 
 import os
 import json
 import logging
 from dotenv import load_dotenv
-from app.services.github_client import get_pr_diff
+from app.services.github_client import  get_pr_files,build_llm_text
 from app.schemas.review import ReviewReport
 from openai import OpenAI
 import requests
@@ -52,22 +53,64 @@ def analyze_diff_with_llm(diff_text:str)->ReviewReport:
 
 def process_pr_review(repo_full_name:str,pr_number:int):
     logger.info(f"====启动PR审查流程：{repo_full_name} #{pr_number}====")
-    diff_text=get_pr_diff(repo_full_name,pr_number)
+
+    files=get_pr_files(repo_full_name,pr_number)
+    if not files:
+        logger.error("拉取PR文件列表失败或者为空，终止流程")
+        return
+    adds=sum(f.get("additions",0)for f in files)
+    dels=sum(f.get("deletions",0)for f in files)
+    file_count=len(files)
+
+    diff_text=build_llm_text(files)
+
     if not diff_text:
-        logger.error("拉取Diff失败，终止流程")
+        logger.error("清洗后diff为空，终止流程")
         return 
     try:
         report=analyze_diff_with_llm(diff_text)
+        if report.issues:
+            issues_md="\n".join(
+                f"- **[{i.issue_type}]** `{i.file_path}`"
+                f"({f'行 {i.line_number}' if i.line_number else '行未知'})：{i.description}"
+                for i in report.issues
+            )
+        else:
+            issues_md="- 未发现"
     except Exception as e:
         logger.error(f"大模型调用异常：{e}")
         return
-    markdown_body=f"## AI 智能审查报告\n\n**总结**: {report.summary}\n\n"
-    if report.issues:
-        markdown_body+="### 发现的问题：\n"
-        for issue in report.issues:
-            markdown_body+=f"- **[{issue.issue_type}]** `{issue.file_path}`(行号：{issue.line_number})::{issue.description}\n"
+
+    if report.test_required:
+        test_md=(
+            "- 状态: 未执行\n"
+            "- 原因: AI 判定本次改动需要测试，沙箱测试暂未接入（待实现）"
+        )
     else:
-        markdown_body+="### 未发现明显的语法或安全漏洞\n"
+        test_md=(
+            "- 状态: 未执行\n"
+            "- 原因: AI 判定本次改动不涉及需要测试的逻辑"           
+        )
+    now=datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    run_id=datetime.now().strftime("%Y%m%d%H%M%S")
+    markdown_body=f'''## AI 审查报告
+
+### 1. 变更概览
+- 仓库: {repo_full_name}
+- PR: #{pr_number}
+- 文件数: {file_count}
+- 新增行:  {adds}/ 删除行: {dels}
+
+### 2. 检查发现
+{issues_md}
+
+### 3. 测试结果
+- {test_md}
+
+### 4. 复现信息
+- 模型: {LLM_MODEL_NAME}
+- 审查时间:{now}
+- 运行 ID: <{run_id}>'''
     post_pr_comment(repo_full_name,pr_number,markdown_body)
 
 def post_pr_comment(repo_full_name:str,pr_number:int,comment_body:str):
